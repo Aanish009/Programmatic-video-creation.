@@ -550,6 +550,7 @@ export const drawBackground = async ({
 		backgroundContext.fillStyle = backgroundColor;
 		backgroundContext.fillRect(0, 0, boundingRect.width, boundingRect.height);
 		const groupFill = await getBackgroundFill({
+			colorScheme: computedStyle.colorScheme,
 			pixelated: computedStyle.imageRendering === 'pixelated',
 			backgroundImage,
 			backgroundRepeat: layer.backgroundRepeat,
@@ -724,6 +725,7 @@ export const drawBackground = async ({
 	}
 
 	const backgroundFill = await getBackgroundFill({
+		colorScheme: computedStyle.colorScheme,
 		pixelated: computedStyle.imageRendering === 'pixelated',
 		backgroundImage,
 		backgroundRepeat: layer.backgroundRepeat,
