@@ -206,9 +206,7 @@ export const videoIteratorManager = async ({
 		if (context && canvas) {
 			lastPlainFrameTime = null;
 			const effects = getEffects();
-			lastPaintedEffects = effects;
 			const chainState = getFrameEffectState(frame);
-			lastPaintedEffectChainState = chainState;
 			if (
 				effects.length > 0 &&
 				chainState &&
@@ -219,6 +217,8 @@ export const videoIteratorManager = async ({
 					lastCompletedEffectPaint.effects === effects &&
 					lastCompletedEffectPaint.chainState === chainState
 				) {
+					lastPaintedEffects = effects;
+					lastPaintedEffectChainState = chainState;
 					return true;
 				}
 
@@ -260,6 +260,8 @@ export const videoIteratorManager = async ({
 					}
 
 					lastCompletedEffectPaint = {frame, effects, chainState};
+					lastPaintedEffects = effects;
+					lastPaintedEffectChainState = chainState;
 					return true;
 				} finally {
 					if (pendingEffectRun === run) {
@@ -273,6 +275,9 @@ export const videoIteratorManager = async ({
 				if (effects.length === 0) {
 					lastPlainFrameTime = mediaTime;
 				}
+
+				lastPaintedEffects = effects;
+				lastPaintedEffectChainState = chainState;
 			}
 		}
 
@@ -317,6 +322,7 @@ export const videoIteratorManager = async ({
 
 	const redrawCurrentFrame = async (
 		target: VideoFrameMetadata,
+		nonce: Nonce | null,
 	): Promise<void> => {
 		if (!lastDrawnFrame) {
 			return;
@@ -346,8 +352,8 @@ export const videoIteratorManager = async ({
 		}
 
 		const picture = lastDrawnFrame;
-		const painted = await paintFrame(frame, picture.mediaTime, null);
-		if (!painted || destroyed) {
+		const painted = await paintFrame(frame, picture.mediaTime, nonce);
+		if (!painted || destroyed || nonce?.isStale()) {
 			return;
 		}
 
@@ -500,7 +506,7 @@ export const videoIteratorManager = async ({
 					chainState !== lastPaintedEffectChainState) &&
 				(effects.length > 0 || lastPaintedEffects.length > 0)
 			) {
-				await redrawCurrentFrame(target);
+				await redrawCurrentFrame(target, null);
 			} else if (lastDrawnFrame.localFrame !== localFrame) {
 				lastDrawnFrame = {frame, ...target};
 				getOnVideoFrameCallback()?.(frame.canvas, target);
