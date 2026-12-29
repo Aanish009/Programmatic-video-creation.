@@ -372,12 +372,13 @@ const drawCanvasAtFractionalEdges = (
 	return true;
 };
 
-// Whole-pixel translations preserve the layout pixel grid used for snapping.
-const preservesPixelGrid = ({a, b, c, d, e, f}: DOMMatrix) =>
-	a === 1 &&
+// Chromium fits raster images in CSS pixels before enlarging the export.
+// Firefox canvases still require a one-to-one pixel grid.
+const canSnapLayout = ({a, b, c, d, e, f}: DOMMatrix, allowZoom: boolean) =>
+	(a === 1 || (allowZoom && a > 1)) &&
 	b === 0 &&
 	c === 0 &&
-	d === 1 &&
+	d === a &&
 	Number.isInteger(e) &&
 	Number.isInteger(f);
 
@@ -516,7 +517,7 @@ export const canSnapCover = ({
  */
 const drawReplacedElement = async ({
 	snappedCover,
-	canvasLayout,
+	fittedLayout,
 	parentZoom,
 	imageCropBuffer,
 	layerTranslation,
@@ -527,7 +528,7 @@ const drawReplacedElement = async ({
 	contextToDraw,
 }: {
 	snappedCover: boolean;
-	canvasLayout: DOMRect | null;
+	fittedLayout: DOMRect | null;
 	parentZoom: boolean | null;
 	imageCropBuffer: InternalState['imageCropBuffer'];
 	layerTranslation: InternalState['layoutTranslation'] | null;
@@ -542,9 +543,11 @@ const drawReplacedElement = async ({
 	const inset =
 		computedStyle.padding !== '0px' || computedStyle.borderWidth !== '0px';
 	const zoom = drawable.currentCSSZoom ?? 1;
+	const imageLayout =
+		drawable instanceof HTMLImageElement ? fittedLayout : null;
 	const content = inset
 		? getContentBox(borderBox, computedStyle, zoom)
-		: borderBox;
+		: (imageLayout ?? borderBox);
 	const userAgent =
 		drawable.ownerDocument.defaultView?.navigator.userAgent ?? '';
 	const isChromium = /Chrome\/|Chromium\//.test(userAgent);
@@ -565,7 +568,7 @@ const drawReplacedElement = async ({
 		drawable instanceof HTMLCanvasElement &&
 		fitted &&
 		/Firefox\//.test(userAgent) &&
-		preservesPixelGrid(contextToDraw.getTransform()) &&
+		canSnapLayout(contextToDraw.getTransform(), false) &&
 		!hasTranslatedBounds(drawable, null);
 	// Resolve length offsets against the unsnapped fill box, then align
 	// the bitmap and its clip together in layout space.
@@ -654,20 +657,20 @@ const drawReplacedElement = async ({
 				dimensions.height < intrinsicSize.height) ||
 				(dimensions.width === intrinsicSize.width &&
 					dimensions.height === intrinsicSize.height)) &&
-			preservesPixelGrid(contextToDraw.getTransform()) &&
+			canSnapLayout(contextToDraw.getTransform(), objectFit === 'cover') &&
 			!hasTranslatedBounds(drawable, {
 				allowIdentityTransform: true,
 				checkScroll: true,
 			}));
 	// Resolve the aspect ratio and percentage position before snapping the
 	// fitted edges. A rounded layout width can move a cover crop by a pixel.
-	const fitSize = canvasLayout ?? dimensions;
+	const fitSize = fittedLayout ?? dimensions;
 	// A parent zoom moves the fitted edges off the layout grid even when
 	// the canvas has whole CSS dimensions. Sample the edge pixel centers
 	// instead of blending the outer rows with the background a second time.
 	const projectedFit =
 		drawable instanceof HTMLCanvasElement &&
-		canvasLayout !== null &&
+		fittedLayout !== null &&
 		// A sibling overlay can flatten the canvas into the parent surface,
 		// where the existing draw already supplies the edge coverage.
 		((parentZoom && drawable.parentElement?.childNodes.length === 1) ||
@@ -903,9 +906,16 @@ const drawReplacedElement = async ({
 			image: drawable,
 			fit: result,
 			buffers: imageCropBuffer,
-			// Software Chromium samples the scaled layer directly. Copying
-			// the source first changes the colors along interior edges.
-			snapped: snapImage && !(layerCover && hasHardImageEdges()),
+			// Software Chromium downsamples transformed images directly, but
+			// magnified crops still need isolated edges.
+			snapped:
+				snapImage &&
+				!(
+					(imageLayout ||
+						layerCover ||
+						(objectFit === 'cover' && contextToDraw.getTransform().a > 1)) &&
+					hasHardImageEdges()
+				),
 		}))
 	)
 		return;
@@ -934,7 +944,7 @@ export const drawDomElement = (
 	node: HTMLElement | SVGElement,
 	{visibility, imageCropBuffer, layoutRoot, layoutTranslation}: InternalState,
 	snappedCover: boolean,
-	canvasLayout: DOMRect | null,
+	fittedLayout: DOMRect | null,
 	parentZoom: boolean | null,
 ) => {
 	const domDrawFn: DrawFn = async ({
@@ -966,7 +976,7 @@ export const drawDomElement = (
 			try {
 				await drawReplacedElement({
 					snappedCover,
-					canvasLayout,
+					fittedLayout,
 					parentZoom,
 					imageCropBuffer,
 					layerTranslation: layoutRoot ? layoutTranslation : null,
