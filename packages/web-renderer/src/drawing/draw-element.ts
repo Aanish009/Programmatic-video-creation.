@@ -834,6 +834,7 @@ export const drawElement = async ({
 		!shadowBox &&
 		!hidden &&
 		(nativeGradient ||
+			(computedStyle.borderWidth !== '0px' && !computedStyle.border) ||
 			slices ||
 			outlined ||
 			computedStyle.borderRadius !== '0px') &&
