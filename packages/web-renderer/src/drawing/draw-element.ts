@@ -173,6 +173,22 @@ const nestedBounds = ({
 	};
 };
 
+// Cloned inline decorations cast one shadow per line. The union box
+// also covers the empty space on either side of a shorter line.
+export const hasClonedShadow = (
+	style: CSSStyleDeclaration,
+	fragments: DOMRectList | null,
+) =>
+	fragments !== null &&
+	fragments.length > 1 &&
+	style.boxShadow !== 'none' &&
+	style.backgroundImage === 'none' &&
+	style.backgroundClip === 'border-box' &&
+	style.borderRadius === '0px' &&
+	style.outlineStyle === 'none' &&
+	style.writingMode === 'horizontal-tb' &&
+	style.getPropertyValue('box-decoration-break') === 'clone';
+
 export const drawElement = async ({
 	backdropFilter: filter,
 	chromiumBackdrop,
@@ -814,8 +830,11 @@ export const drawElement = async ({
 			computedStyle.writingMode === 'horizontal-tb'
 		: computedStyle.borderRadius !== '0px' ||
 			computedStyle.backgroundImage !== 'none';
+	const clonedShadow = hasClonedShadow(computedStyle, inlineFragments);
 	const lines =
-		inlineFragments && inlineFragments.length > 1 && needsInlinePath
+		inlineFragments &&
+		inlineFragments.length > 1 &&
+		(needsInlinePath || clonedShadow)
 			? Array.from(inlineFragments, (line) =>
 					snapGradientBox(
 						new DOMRect(
@@ -828,7 +847,7 @@ export const drawElement = async ({
 				)
 			: null;
 	const outlineLines = outlined ? lines : null;
-	const slices = outlined ? null : lines;
+	const slices = outlined || clonedShadow ? null : lines;
 	const paintedRoundedFill =
 		!outlineLines &&
 		!shadowBox &&
@@ -859,18 +878,34 @@ export const drawElement = async ({
 	// Accelerated canvases supply their own fractional edge coverage.
 	const hardCanvas = encloseCanvas && hasHardImageEdges();
 	if (!hidden && !paintedRoundedFill && !shadowBox) {
-		// Rounded backdrops already include the shadow on their foreground layer.
-		if (!blurred || radius === 0)
+		const paintShadow = (area: DOMRect, inset: boolean) =>
 			drawBorderRadius({
 				element,
 				ctx: context,
 				computedStyle,
-				rect: borderBox,
+				rect: area,
 				borderRadius,
-				inset: false,
+				inset,
 			});
+		// With cloned decorations, padding can make adjacent fragments overlap.
+		// Paint each complete fragment before the next one covers it.
+		const fragments = clonedShadow ? lines : null;
+		if (fragments) {
+			const previous = context.fillStyle;
+			for (const line of fragments) {
+				paintShadow(line, false);
+				context.fillStyle = backgroundColor;
+				context.fillRect(line.x, line.y, line.width, line.height);
+				paintShadow(line, true);
+			}
+
+			context.fillStyle = previous;
+		} else if (!blurred || radius === 0) {
+			paintShadow(borderBox, false);
+		}
+
 		const layers = getLinearLayers(computedStyle);
-		const last = (layers?.length ?? 1) - 1;
+		const last = fragments ? -1 : (layers?.length ?? 1) - 1;
 		let finishBorderRadius = () => {};
 		// Paint back to front. Only the bottom image clips the background color.
 		for (let i = last; i >= 0; i--) {
@@ -944,19 +979,13 @@ export const drawElement = async ({
 		}
 
 		if (
+			!fragments &&
 			(!blurred || radius === 0) &&
 			computedStyle.boxShadow.includes('inset')
 		) {
 			finishBorderRadius();
 
-			drawBorderRadius({
-				element,
-				ctx: context,
-				computedStyle,
-				rect: borderBox,
-				borderRadius,
-				inset: true,
-			});
+			paintShadow(borderBox, true);
 
 			finishBorderRadius = setBorderRadius({
 				zoom: 1,
