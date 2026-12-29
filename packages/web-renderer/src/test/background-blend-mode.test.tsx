@@ -2,7 +2,9 @@ import {test} from 'vitest';
 import {page} from 'vitest/browser';
 import {renderStillOnWeb} from '../render-still-on-web';
 import '../symbol-dispose';
+import {expectNativePixels} from './expect-native-pixels';
 import {backgroundBlendMode} from './fixtures/background-blend-mode';
+import {blendedBackgrounds} from './fixtures/blended-backgrounds';
 import {testImage} from './utils';
 
 test.skipIf(!navigator.userAgent.includes('Chrome'))(
@@ -22,3 +24,11 @@ test.skipIf(!navigator.userAgent.includes('Chrome'))(
 		});
 	},
 );
+
+test('blends gradients with raster images and cycles modes past disabled layers', async () => {
+	await expectNativePixels({
+		composition: blendedBackgrounds,
+		frame: 0,
+		scale: 1,
+	});
+});
